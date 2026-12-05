@@ -1,6 +1,6 @@
 {
   "name": "@prompt-optimizer/desktop",
-  "version": "2.18.0",
+  "version": "2.18.1-beta.1",
   "description": "Desktop application for Prompt Optimizer",
   "main": "main.js",
   "repository": {
@@ -108,7 +108,8 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "buildUniversalInstaller": false
+      "buildUniversalInstaller": false,
+      "include": "nsis/installer.nsh"
     }
   },
   "keywords": [

@@ -221,6 +221,57 @@ jobs:
 
           echo "Build artifacts verification passed"
 
+      - name: 验证 Windows x64 从官方 v2.16.2 静默升级、重装及卸载
+        shell: pwsh
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_VERSION: ${{ needs.prepare-release.outputs.version_no_prefix }}
+        run: |
+          $baselineAsset = 'PromptOptimizer-2.16.2-win-x64.exe'
+          gh release download v2.16.2 --repo linshenkx/prompt-optimizer --pattern $baselineAsset --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw "Could not download official $baselineAsset" }
+          $baseline = Join-Path $env:RUNNER_TEMP $baselineAsset
+          if ((Get-FileHash -LiteralPath $baseline).Hash -ne '8d5d79ec5be35fffcbac9a3090bbd8cd5af0f4484fc21586397135bb6a8f4f13') {
+            throw "SHA256 mismatch for $baselineAsset"
+          }
+
+          $candidate = (Get-Item -LiteralPath "packages/desktop/dist/PromptOptimizer-$env:TARGET_VERSION-win-x64.exe").FullName
+          $candidatePE = (Get-Item -LiteralPath 'packages/desktop/dist/win-unpacked/PromptOptimizer.exe').VersionInfo.ProductVersion
+          $installDir = Join-Path $env:LOCALAPPDATA 'Programs\PromptOptimizer'
+          $app = Join-Path $installDir 'PromptOptimizer.exe'
+          $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\6b66757e-9dfb-5648-8654-e4b7d1a508e9'
+          $installArgs = '/S /currentuser --no-desktop-shortcut'
+
+          function Invoke-Setup($file, $arguments) {
+            Write-Host "Running $file $arguments"
+            $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+            if ($process.ExitCode -ne 0) { throw "$file exited with $($process.ExitCode)" }
+          }
+
+          function Assert-InstalledVersion($version, $expectedPE) {
+            $display = Get-ItemPropertyValue -LiteralPath $registration -Name DisplayVersion -ErrorAction Stop
+            $product = (Get-Item -LiteralPath $app -ErrorAction Stop).VersionInfo.ProductVersion
+            Write-Host "Installed DisplayVersion=$display ProductVersion=$product"
+            if ($display -ne $version -or !$expectedPE -or $product -ne $expectedPE) {
+              throw "Expected DisplayVersion=$version and ProductVersion=$expectedPE"
+            }
+          }
+
+          Invoke-Setup $baseline $installArgs
+          Assert-InstalledVersion '2.16.2' '2.16.2.0'
+          Invoke-Setup $candidate $installArgs
+          Assert-InstalledVersion $env:TARGET_VERSION $candidatePE
+          Invoke-Setup $candidate $installArgs
+          Assert-InstalledVersion $env:TARGET_VERSION $candidatePE
+
+          $uninstaller = Join-Path $env:RUNNER_TEMP 'po-smoke-uninstaller.exe'
+          Copy-Item -LiteralPath (Join-Path $installDir 'Uninstall PromptOptimizer.exe') -Destination $uninstaller
+          Invoke-Setup $uninstaller "/S /currentuser _?=$installDir"
+          if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $registration)) {
+            throw 'Silent uninstall left the application executable or uninstall registration behind'
+          }
+
       - name: 清理调试文件
         shell: bash
         run: find packages/desktop/dist -type f -name "builder-debug.yml" -delete
