@@ -222,6 +222,13 @@ export interface ModelOption {
   label: string; // 显示标签，通常是模型名称
 }
 
+export type TextConnectionTestDraft = Pick<RuntimeModelSelection, 'modelId' | 'paramOverrides'> & {
+  providerId?: string;
+  connectionConfig?: ModelTextModelConfig['connectionConfig'];
+  /** Skip reading an existing saved record by `provider` key (for brand-new unsaved drafts). */
+  skipStoredLookup?: boolean;
+};
+
 /**
  * LLM服务接口
  */
@@ -268,9 +275,9 @@ export interface ILLMService {
   ): Promise<void>;
 
   /**
-   * 测试连接
+   * 测试连接（支持传入内存草稿，无需提前落盘）
    */
-  testConnection(provider: string, draft?: Pick<RuntimeModelSelection, 'modelId' | 'paramOverrides'>): Promise<void>;
+  testConnection(provider: string, draft?: TextConnectionTestDraft): Promise<void>;
 
   /**
    * 获取模型列表，以下拉选项格式返回

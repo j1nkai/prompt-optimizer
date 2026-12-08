@@ -8,12 +8,14 @@ import type {
   ModelOption,
   ToolDefinition,
   TextModel,
+  TextConnectionTestDraft,
   ITextAdapterRegistry
 } from './types';
 import type { TextModelConfig, ModelConfig } from '../model/types';
 import type { ModelManager } from '../model/manager';
 import { resolveTextModelMetadata } from '../model/metadata-resolver';
-import { APIError, RequestConfigError } from './errors';
+import { validateTextModelConfig as validateTextModelDraftConfig } from '../model/validation';
+import { APIError, ModelConfigError, RequestConfigError } from './errors';
 import { isRunningInElectron } from '../../utils/environment';
 import { CHATGPT_SUBSCRIPTION_PROVIDER } from './adapters/chatgpt-subscription-adapter';
 import { ElectronLLMProxy } from './electron-proxy';
@@ -200,21 +202,114 @@ export class LLMService implements ILLMService {
 
 
   /**
-   * 测试连接
+   * 测试连接（支持传入内存草稿，无需提前落盘）
    */
-  async testConnection(provider: string, draft?: Pick<RuntimeModelSelection, 'modelId' | 'paramOverrides'>): Promise<void> {
+  async testConnection(
+    provider: string,
+    draft?: TextConnectionTestDraft
+  ): Promise<void> {
     try {
       if (!provider) {
         throw new RequestConfigError('Model provider cannot be empty');
       }
 
-      const modelConfig = await this.modelManager.getModel(provider);
-      if (!modelConfig) {
+      const draftProviderId = draft?.providerId?.trim() || undefined;
+      if (draft?.skipStoredLookup && !draft.connectionConfig) {
+        throw new RequestConfigError('connectionConfig is required when skipStoredLookup is enabled');
+      }
+
+      const storedConfig = draft?.skipStoredLookup
+        ? undefined
+        : await this.modelManager.getModel(provider);
+
+      if (
+        draftProviderId &&
+        storedConfig &&
+        storedConfig.providerMeta.id !== draftProviderId &&
+        !draft?.connectionConfig
+      ) {
+        throw new RequestConfigError(
+          `Cannot switch test provider from '${storedConfig.providerMeta.id}' to '${draftProviderId}' without connectionConfig`
+        );
+      }
+
+      const isFullConnectionDraft = draft?.connectionConfig !== undefined;
+      const shouldBuildTransientFromAdapter = Boolean(
+        isFullConnectionDraft &&
+        (!storedConfig || (draftProviderId && storedConfig.providerMeta.id !== draftProviderId))
+      );
+
+      let baseConfig: TextModelConfig | undefined = storedConfig;
+      if (shouldBuildTransientFromAdapter && draft?.connectionConfig) {
+        const targetProviderId = draftProviderId || provider;
+        const adapter = this.registry.getAdapter(targetProviderId);
+        const providerMeta = adapter.getProvider();
+        const adapterModels = adapter.getModels();
+        const requestedModelId = draft.modelId?.trim();
+        const matchedModel = requestedModelId
+          ? adapterModels.find((item) => item.id === requestedModelId) ?? adapter.buildDefaultModel(requestedModelId)
+          : adapterModels[0] ?? adapter.buildDefaultModel(targetProviderId);
+        baseConfig = {
+          id: provider,
+          name: providerMeta.name,
+          enabled: false,
+          providerId: providerMeta.id,
+          modelId: matchedModel.id,
+          providerMeta,
+          modelMeta: matchedModel,
+          connectionConfig: { ...draft.connectionConfig },
+          paramOverrides: draft.paramOverrides ? { ...draft.paramOverrides } : {},
+        };
+      }
+      if (!baseConfig) {
         throw new RequestConfigError(`Model ${provider} not found`);
       }
 
+      let testConfig: TextModelConfig;
+      if (isFullConnectionDraft && draft?.connectionConfig) {
+        // Full API editor / quick-setup draft: use saved-model metadata & parameter preparation
+        // (preserving custom body parameters like `paramOverrides.headers`) and enforce the same
+        // save-time parameter validation before sending any network request.
+        const targetProviderId = draftProviderId || baseConfig.providerId || baseConfig.providerMeta.id;
+        const targetModelId = draft.modelId?.trim() || baseConfig.modelMeta.id;
+        const metadata = resolveTextModelMetadata({
+          providerId: targetProviderId,
+          modelId: targetModelId,
+          registry: this.registry,
+          existingProviderMeta: baseConfig.providerMeta,
+          existingModelMeta: baseConfig.modelMeta,
+        });
+        testConfig = {
+          ...baseConfig,
+          ...metadata,
+          providerId: metadata.providerMeta.id,
+          modelId: metadata.modelMeta.id,
+          connectionConfig: { ...draft.connectionConfig },
+          paramOverrides:
+            draft.paramOverrides !== undefined
+              ? { ...draft.paramOverrides }
+              : { ...(baseConfig.paramOverrides ?? {}) },
+          customParamOverrides:
+            draft.paramOverrides !== undefined ? undefined : baseConfig.customParamOverrides,
+        };
+        validateTextModelDraftConfig(testConfig, {
+          previousConfig: storedConfig,
+          registry: this.registry,
+        });
+      } else if (draft !== undefined) {
+        // Runtime / subscription draft (e.g. ChatGPT subscription editor or explicit `{}`):
+        // resolve through RuntimeModelSelection while clearing removed overrides.
+        testConfig = resolveRuntimeTextModel(
+          { ...baseConfig, paramOverrides: {}, customParamOverrides: undefined },
+          draft,
+          this.registry
+        );
+      } else {
+        testConfig = baseConfig;
+      }
+
       // Align with image model connection testing: allow testing even if the model is disabled.
-      this.validateModelConfig(modelConfig, { allowDisabled: true });
+      this.validateModelConfig(testConfig, { allowDisabled: true });
 
       // 发送一个简单的测试消息
       const testMessages: Message[] = [
@@ -227,16 +322,17 @@ export class LLMService implements ILLMService {
       this.validateMessages(testMessages);
 
       // Send directly through the adapter to avoid the normal "enabled" constraint.
-      const adapter = this.registry.getAdapter(modelConfig.providerMeta.id);
-      // An editor supplies the whole draft, including parameters the user has cleared.
-      const testConfig = draft
-        ? resolveRuntimeTextModel({ ...modelConfig, paramOverrides: {}, customParamOverrides: undefined }, draft, this.registry)
-        : modelConfig;
+      const adapter = this.registry.getAdapter(testConfig.providerMeta.id);
       const runtimeConfig = this.prepareRuntimeConfig(testConfig);
       await adapter.sendMessage(testMessages, runtimeConfig);
 
     } catch (error: any) {
-      if (error instanceof RequestConfigError || error instanceof APIError || error?.code?.startsWith?.('chatgptSubscription.')) {
+      if (
+        error instanceof RequestConfigError ||
+        error instanceof APIError ||
+        error instanceof ModelConfigError ||
+        error?.code?.startsWith?.('chatgptSubscription.')
+      ) {
         throw error;
       }
       throw new APIError(`Connection test failed: ${error.message}`);

@@ -1,6 +1,15 @@
 <template>
-  <section ref="layoutRoot" :tabindex="compact ? 0 : undefined" class="test-workspace-layout" :class="{ 'test-workspace-layout--compact test-results-scroll': compact }"
-    @scroll.passive="compact && emit('scroll', $event)">
+  <section
+    ref="layoutRoot"
+    :tabindex="compact ? 0 : undefined"
+    class="test-workspace-layout"
+    :class="{
+      'test-workspace-layout--compact test-results-scroll': compact,
+      'test-workspace-layout--has-banner': !compact && Boolean($slots.banner),
+    }"
+    @scroll.passive="compact && emit('scroll', $event)"
+  >
+      <slot v-if="!compact" name="banner" />
       <div v-if="compact" class="test-plan-heading">
         <strong>{{ t('workspace.testPlan') }}</strong>
         <div class="test-plan-actions">
@@ -88,7 +97,15 @@ const { t } = useI18n()
 </script>
 <style scoped>
 .test-workspace-layout { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 12px; overflow: hidden; }
+.test-workspace-layout--has-banner { overflow-y: auto; overscroll-behavior: contain; }
+.test-workspace-layout--has-banner > .test-results-scroll { min-height: 240px; }
 .test-config-scroll { display: contents; }
+.test-workspace-layout:not(.test-workspace-layout--compact) :deep(.variant-result-card > .n-card-content) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.test-workspace-layout :deep(.ui-column-header > .test-variant-config) { flex: 1; }
 .test-results-scroll { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .test-workspace-layout--compact { color: var(--compact-ink); display: block; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; overflow-anchor: none; }
 .test-workspace-layout--compact .test-config-scroll { display: flex; flex-direction: column; gap: 6px; }

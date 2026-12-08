@@ -5,6 +5,7 @@
     :content="content"
     :output-record="outputRecord"
     :fit-content="fitContent"
+    :show-toolbar="showToolbar"
     :originalContent="originalContent"
     :reasoning="reasoning"
     :mode="mode"
@@ -73,6 +74,7 @@ type ActionName = 'fullscreen' | 'diff' | 'copy' | 'edit' | 'reasoning' | 'favor
 // Props
 interface Props {
   fitContent?: boolean
+  showToolbar?: boolean
   content?: string
   outputRecord?: OutputRecord
   originalContent?: string
@@ -98,6 +100,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
+    showToolbar: true,
     enableStop: true,
     enableCopy: true,
     enableFullscreen: true,
@@ -249,7 +252,7 @@ defineExpose({ forceRefreshContent, forceExitEditing });
 }
 
 .output-display__reasoning.streaming {
-  @apply border-l-4 border-blue-500;
+  border-left: 4px solid var(--ui-accent);
 }
 
 .reasoning-header {
@@ -257,7 +260,7 @@ defineExpose({ forceRefreshContent, forceExitEditing });
 }
 
 .reasoning-header:hover {
-  background: var(--n-hover-color);
+  background: var(--ui-surface-hover);
 }
 
 .reasoning-toggle {
@@ -283,12 +286,14 @@ defineExpose({ forceRefreshContent, forceExitEditing });
 }
 
 .streaming-indicator {
-  @apply inline-flex items-center gap-1 text-blue-500;
+  @apply inline-flex items-center gap-1;
+  color: var(--ui-accent);
 }
 
 .streaming-indicator::before {
   content: '';
-  @apply w-2 h-2 rounded-full bg-blue-500 animate-pulse;
+  @apply w-2 h-2 rounded-full animate-pulse;
+  background-color: var(--ui-accent);
 }
 
 .output-display__content {
